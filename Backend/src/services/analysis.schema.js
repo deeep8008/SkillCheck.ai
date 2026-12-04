@@ -84,6 +84,41 @@ function normalizeTokens(text) {
         .trim();
 }
 
+function matchesOrderedSegments(sourceTokens, quoteText) {
+    const segments = quoteText
+        .split(/\.{3}|…/)
+        .map(normalizeTokens)
+        .filter(Boolean);
+    if (segments.length <= 1) return false;
+    let cursor = 0;
+    const padded = ` ${sourceTokens} `;
+    for (const seg of segments) {
+        const needle = ` ${seg} `;
+        const idx = padded.indexOf(needle, cursor);
+        if (idx === -1) return false;
+        cursor = idx + needle.length - 1;
+    }
+    return true;
+}
+
+function matchesCompactSubsequence(sourceTokens, quoteTokens) {
+    const sourceWords = sourceTokens.split(" ").filter(Boolean);
+    const quoteWords = quoteTokens.split(" ").filter(Boolean);
+    if (quoteWords.length < 5 || quoteWords.length > sourceWords.length) return false;
+    const maxSpan = Math.max(quoteWords.length * 2, quoteWords.length + 12);
+    for (let start = 0; start <= sourceWords.length - quoteWords.length; start++) {
+        if (sourceWords[start] !== quoteWords[0]) continue;
+        let qi = 1;
+        let si = start + 1;
+        while (qi < quoteWords.length && si < sourceWords.length && si - start < maxSpan) {
+            if (sourceWords[si] === quoteWords[qi]) qi++;
+            si++;
+        }
+        if (qi === quoteWords.length) return true;
+    }
+    return false;
+}
+
 function includesEvidence(sourceText, quoteText) {
     const source = normalizeText(sourceText);
     const quote = normalizeText(quoteText);
@@ -91,35 +126,39 @@ function includesEvidence(sourceText, quoteText) {
     if (source.includes(quote)) return true;
     const sourceTokens = normalizeTokens(sourceText);
     const quoteTokens = normalizeTokens(quoteText);
-    return Boolean(quoteTokens) && ` ${sourceTokens} `.includes(` ${quoteTokens} `);
+    if (!quoteTokens) return false;
+    if (` ${sourceTokens} `.includes(` ${quoteTokens} `)) return true;
+    if (quoteTokens.split(" ").length >= 4 && sourceTokens.replace(/ /g, "").includes(quoteTokens.replace(/ /g, ""))) return true;
+    if (matchesOrderedSegments(sourceTokens, quote)) return true;
+    return matchesCompactSubsequence(sourceTokens, quoteTokens);
 }
 
 function diagnoseReportFailure(report, resumeText, jobDescription = "") {
-    if (!matchesSchema(report, reportSchema)) return "schema_mismatch";
-    if (/[\r\n\u2028\u2029]/.test(report.headline)) return "headline_multiline";
+    if (!matchesSchema(report, reportSchema)) return { reason: "schema_mismatch" };
+    if (/[\r\n\u2028\u2029]/.test(report.headline)) return { reason: "headline_multiline", detail: report.headline.slice(0, 140) };
     const seen = new Set();
     for (const row of report.requirementMap) {
         const quote = normalizeText(row.jobQuote);
-        if (!includesEvidence(jobDescription, row.jobQuote) || seen.has(quote)) return "req_jobQuote_mismatch";
-        if (optionalWording.test(quote) && !row.preferred) return "req_optional_not_marked_preferred";
+        if (!includesEvidence(jobDescription, row.jobQuote) || seen.has(quote)) return { reason: "req_jobQuote_mismatch", detail: row.jobQuote.slice(0, 140) };
+        if (optionalWording.test(quote) && !row.preferred) return { reason: "req_optional_not_marked_preferred", detail: row.jobQuote.slice(0, 140) };
         if (row.status === "no_evidence" ? row.resumeQuote !== null
-            : row.resumeQuote === null || !includesEvidence(resumeText, row.resumeQuote)) return "req_resumeQuote_mismatch";
+            : row.resumeQuote === null || !includesEvidence(resumeText, row.resumeQuote)) return { reason: "req_resumeQuote_mismatch", detail: (row.resumeQuote || "").slice(0, 140) };
         seen.add(quote);
     }
     const hasJd = normalizeText(jobDescription).length > 0;
     for (const section of ["strengths", "gaps", "screeningConcerns"]) {
         for (const finding of report[section]) {
-            if (section === "strengths" && finding.evidence === null) return "strength_missing_evidence";
-            if (finding.evidence !== null && !includesEvidence(resumeText, finding.evidence)) return `${section}_evidence_not_in_resume`;
+            if (section === "strengths" && finding.evidence === null) return { reason: "strength_missing_evidence" };
+            if (finding.evidence !== null && !includesEvidence(resumeText, finding.evidence)) return { reason: `${section}_evidence_not_in_resume`, detail: finding.evidence.slice(0, 140) };
             if (finding.basis === "job_requirement") {
-                if (!hasJd || finding.requirementEvidence === null || !includesEvidence(jobDescription, finding.requirementEvidence)) return `${section}_requirementEvidence_mismatch`;
-                if (finding.priority === "high" && optionalWording.test(finding.requirementEvidence)) return `${section}_high_priority_on_optional`;
+                if (!hasJd || finding.requirementEvidence === null || !includesEvidence(jobDescription, finding.requirementEvidence)) return { reason: `${section}_requirementEvidence_mismatch`, detail: (finding.requirementEvidence || "").slice(0, 140) };
+                if (finding.priority === "high" && optionalWording.test(finding.requirementEvidence)) return { reason: `${section}_high_priority_on_optional`, detail: finding.requirementEvidence.slice(0, 140) };
             } else if (finding.requirementEvidence !== null || finding.priority === "high") {
-                return `${section}_invalid_basis_or_high_priority`;
+                return { reason: `${section}_invalid_basis_or_high_priority`, detail: `${finding.basis}/${finding.priority}` };
             }
             // When a JD is supplied, gaps must refer to its actual requirements.
-            if (section === "gaps" && hasJd && finding.basis !== "job_requirement") return "gaps_not_job_requirement";
-            if (section === "gaps" && finding.basis === "resume_clarity") return "gaps_resume_clarity";
+            if (section === "gaps" && hasJd && finding.basis !== "job_requirement") return { reason: "gaps_not_job_requirement", detail: finding.basis };
+            if (section === "gaps" && finding.basis === "resume_clarity") return { reason: "gaps_resume_clarity" };
         }
     }
     return null;
