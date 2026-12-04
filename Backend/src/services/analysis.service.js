@@ -111,10 +111,10 @@ async function analyseResume({ resumeText, targetRole, jobDescription }, config 
     try { report = JSON.parse(choice.message.content); } catch {
         throw analysisError(502, "AI returned an invalid report. Please try again later.", "AI_INVALID_REPORT");
     }
-    const validationFailure = diagnoseReportFailure(report, resumeText, jobDescription);
-    const shortlistOk = !shortlist || usesShortlistedEvidence(report, shortlist);
-    if (validationFailure || !shortlistOk) {
-        console.warn(`[analysis] rejected model=${config.model} reason=${validationFailure || "shortlist_mismatch"}`);
+    const validationFailure = diagnoseReportFailure(report, resumeText, jobDescription)
+        || (shortlist && !usesShortlistedEvidence(report, shortlist) ? "shortlist_mismatch" : null);
+    if (validationFailure) {
+        console.warn(`[analysis] rejected model=${config.model} reason=${validationFailure}`);
         throw analysisError(502, "AI returned an invalid report or unsupported evidence. Please try again later.", "AI_INVALID_REPORT");
     }
     const rank = { high: 0, medium: 1, low: 2 };
