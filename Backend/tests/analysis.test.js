@@ -17,7 +17,7 @@ const originalEnv = { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY, OPENRO
 let server, base, userNumber = 0;
 before(async () => {
     process.env.OPENROUTER_API_KEY = "fake-test-key-never-sent";
-    process.env.OPENROUTER_MODEL = "google/gemini-2.5-flash-lite";
+    process.env.OPENROUTER_MODEL = "openai/gpt-4.1-mini";
     process.env.JWT_SECRET = "test-only-analysis-secret";
     blacklist.findOne = async () => null;
     Report.create = async fields => {
@@ -82,6 +82,7 @@ test("sends shortlisted bullets in one structured Gemini request and saves the o
         assert.equal(body.max_tokens, 6000);
         assert.equal(body.response_format.type, "json_schema");
         assert.equal(body.response_format.json_schema.strict, true);
+        assert.doesNotMatch(JSON.stringify(body.response_format.json_schema.schema), /"minLength"|"maxLength"|"minItems"|"maxItems"/);
         assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false });
         const prompt = JSON.parse(body.messages[1].content);
         assert.equal(prompt.resumeText, undefined);

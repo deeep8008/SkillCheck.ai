@@ -97,4 +97,19 @@ function validateReport(report, resumeText, jobDescription = "") {
     return true;
 }
 
-module.exports = { reportSchema, validateReport };
+const UNSUPPORTED_STRICT_KEYS = new Set(["minLength", "maxLength", "minItems", "maxItems"]);
+
+function toProviderSchema(schema) {
+    if (Array.isArray(schema)) return schema.map(toProviderSchema);
+    if (!schema || typeof schema !== "object") return schema;
+    const clean = {};
+    for (const [key, value] of Object.entries(schema)) {
+        if (UNSUPPORTED_STRICT_KEYS.has(key)) continue;
+        clean[key] = toProviderSchema(value);
+    }
+    return clean;
+}
+
+const providerReportSchema = toProviderSchema(reportSchema);
+
+module.exports = { reportSchema, providerReportSchema, validateReport };

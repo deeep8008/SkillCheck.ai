@@ -19,7 +19,7 @@ Most resume tools dump a PDF into a prompt and print markdown. SkillCheck puts d
 
 - **Frontend:** React 19, Vite, Tailwind CSS, React Router
 - **Backend:** Node 24, Express 5, MongoDB (Mongoose), `pdf-parse`, `multer`
-- **AI (OpenRouter):** `google/gemini-3.8-flash` + `openai/text-embedding-3-small`
+- **AI (OpenRouter):** `openai/gpt-4.1-mini` + `openai/text-embedding-3-small`
 
 ## API
 
