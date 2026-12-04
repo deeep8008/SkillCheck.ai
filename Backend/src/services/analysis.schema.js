@@ -68,6 +68,8 @@ function matchesSchema(value, schema) {
 
 function normalizeText(text) {
     return text
+        .normalize("NFKC")
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
         .replace(/[\u2018\u2019]/g, "'")
         .replace(/[\u201C\u201D]/g, '"')
         .replace(/[\u2013\u2014]/g, "-")
@@ -75,32 +77,48 @@ function normalizeText(text) {
         .trim();
 }
 
+function normalizeTokens(text) {
+    return normalizeText(text)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+}
+
+function includesEvidence(sourceText, quoteText) {
+    const source = normalizeText(sourceText);
+    const quote = normalizeText(quoteText);
+    if (!quote) return false;
+    if (source.includes(quote)) return true;
+    const sourceTokens = normalizeTokens(sourceText);
+    const quoteTokens = normalizeTokens(quoteText);
+    return Boolean(quoteTokens) && ` ${sourceTokens} `.includes(` ${quoteTokens} `);
+}
+
 function diagnoseReportFailure(report, resumeText, jobDescription = "") {
     if (!matchesSchema(report, reportSchema)) return "schema_mismatch";
     if (/[\r\n\u2028\u2029]/.test(report.headline)) return "headline_multiline";
-    const source = normalizeText(resumeText);
-    const requirements = normalizeText(jobDescription);
     const seen = new Set();
     for (const row of report.requirementMap) {
         const quote = normalizeText(row.jobQuote);
-        if (!requirements.includes(quote) || seen.has(quote)) return "req_jobQuote_mismatch";
+        if (!includesEvidence(jobDescription, row.jobQuote) || seen.has(quote)) return "req_jobQuote_mismatch";
         if (optionalWording.test(quote) && !row.preferred) return "req_optional_not_marked_preferred";
         if (row.status === "no_evidence" ? row.resumeQuote !== null
-            : row.resumeQuote === null || !source.includes(normalizeText(row.resumeQuote))) return "req_resumeQuote_mismatch";
+            : row.resumeQuote === null || !includesEvidence(resumeText, row.resumeQuote)) return "req_resumeQuote_mismatch";
         seen.add(quote);
     }
+    const hasJd = normalizeText(jobDescription).length > 0;
     for (const section of ["strengths", "gaps", "screeningConcerns"]) {
         for (const finding of report[section]) {
             if (section === "strengths" && finding.evidence === null) return "strength_missing_evidence";
-            if (finding.evidence !== null && !source.includes(normalizeText(finding.evidence))) return `${section}_evidence_not_in_resume`;
+            if (finding.evidence !== null && !includesEvidence(resumeText, finding.evidence)) return `${section}_evidence_not_in_resume`;
             if (finding.basis === "job_requirement") {
-                if (!requirements || finding.requirementEvidence === null || !requirements.includes(normalizeText(finding.requirementEvidence))) return `${section}_requirementEvidence_mismatch`;
+                if (!hasJd || finding.requirementEvidence === null || !includesEvidence(jobDescription, finding.requirementEvidence)) return `${section}_requirementEvidence_mismatch`;
                 if (finding.priority === "high" && optionalWording.test(finding.requirementEvidence)) return `${section}_high_priority_on_optional`;
             } else if (finding.requirementEvidence !== null || finding.priority === "high") {
                 return `${section}_invalid_basis_or_high_priority`;
             }
             // When a JD is supplied, gaps must refer to its actual requirements.
-            if (section === "gaps" && requirements && finding.basis !== "job_requirement") return "gaps_not_job_requirement";
+            if (section === "gaps" && hasJd && finding.basis !== "job_requirement") return "gaps_not_job_requirement";
             if (section === "gaps" && finding.basis === "resume_clarity") return "gaps_resume_clarity";
         }
     }
@@ -126,4 +144,4 @@ function toProviderSchema(schema) {
 
 const providerReportSchema = toProviderSchema(reportSchema);
 
-module.exports = { reportSchema, providerReportSchema, validateReport, diagnoseReportFailure, normalizeText };
+module.exports = { reportSchema, providerReportSchema, validateReport, diagnoseReportFailure, normalizeText, includesEvidence };

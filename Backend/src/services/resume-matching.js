@@ -1,4 +1,4 @@
-const { normalizeText } = require("./analysis.schema");
+const { includesEvidence } = require("./analysis.schema");
 const EMBEDDING_MODEL = "openai/text-embedding-3-small";
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
 
@@ -55,7 +55,7 @@ async function shortlistEvidence(resumeText, jobDescription, request) {
 }
 
 function usesShortlistedEvidence(report, { resumeBullets, requirementCandidates }) {
-    const contains = (passage, quote) => normalizeText(passage).includes(normalizeText(quote));
+    const contains = (passage, quote) => includesEvidence(passage, quote);
     const allBullets = Object.values(resumeBullets);
     const matches = (jobQuote, resumeQuote) => requirementCandidates.some(candidate =>
         contains(candidate.jobExcerpt, jobQuote) && (resumeQuote === null ||
