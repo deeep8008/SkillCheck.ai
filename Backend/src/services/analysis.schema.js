@@ -66,35 +66,49 @@ function matchesSchema(value, schema) {
     return false;
 }
 
-function validateReport(report, resumeText, jobDescription = "") {
-    if (!matchesSchema(report, reportSchema)) return false;
-    if (/[\r\n\u2028\u2029]/.test(report.headline)) return false;
-    const normalize = text => text.replace(/\s+/g, " ").trim();
-    const source = normalize(resumeText);
-    const requirements = normalize(jobDescription);
+function normalizeText(text) {
+    return text
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function diagnoseReportFailure(report, resumeText, jobDescription = "") {
+    if (!matchesSchema(report, reportSchema)) return "schema_mismatch";
+    if (/[\r\n\u2028\u2029]/.test(report.headline)) return "headline_multiline";
+    const source = normalizeText(resumeText);
+    const requirements = normalizeText(jobDescription);
     const seen = new Set();
     for (const row of report.requirementMap) {
-        const quote = normalize(row.jobQuote);
-        if (!requirements.includes(quote) || seen.has(quote)) return false;
-        if (optionalWording.test(quote) && !row.preferred) return false;
+        const quote = normalizeText(row.jobQuote);
+        if (!requirements.includes(quote) || seen.has(quote)) return "req_jobQuote_mismatch";
+        if (optionalWording.test(quote) && !row.preferred) return "req_optional_not_marked_preferred";
         if (row.status === "no_evidence" ? row.resumeQuote !== null
-            : row.resumeQuote === null || !source.includes(normalize(row.resumeQuote))) return false;
+            : row.resumeQuote === null || !source.includes(normalizeText(row.resumeQuote))) return "req_resumeQuote_mismatch";
         seen.add(quote);
     }
     for (const section of ["strengths", "gaps", "screeningConcerns"]) {
         for (const finding of report[section]) {
-            if (section === "strengths" && finding.evidence === null) return false;
-            if (finding.evidence !== null && !source.includes(normalize(finding.evidence))) return false;
+            if (section === "strengths" && finding.evidence === null) return "strength_missing_evidence";
+            if (finding.evidence !== null && !source.includes(normalizeText(finding.evidence))) return `${section}_evidence_not_in_resume`;
             if (finding.basis === "job_requirement") {
-                if (!requirements || finding.requirementEvidence === null || !requirements.includes(normalize(finding.requirementEvidence))) return false;
-                if (finding.priority === "high" && optionalWording.test(finding.requirementEvidence)) return false;
-            } else if (finding.requirementEvidence !== null || finding.priority === "high") return false;
+                if (!requirements || finding.requirementEvidence === null || !requirements.includes(normalizeText(finding.requirementEvidence))) return `${section}_requirementEvidence_mismatch`;
+                if (finding.priority === "high" && optionalWording.test(finding.requirementEvidence)) return `${section}_high_priority_on_optional`;
+            } else if (finding.requirementEvidence !== null || finding.priority === "high") {
+                return `${section}_invalid_basis_or_high_priority`;
+            }
             // When a JD is supplied, gaps must refer to its actual requirements.
-            if (section === "gaps" && requirements && finding.basis !== "job_requirement") return false;
-            if (section === "gaps" && finding.basis === "resume_clarity") return false;
+            if (section === "gaps" && requirements && finding.basis !== "job_requirement") return "gaps_not_job_requirement";
+            if (section === "gaps" && finding.basis === "resume_clarity") return "gaps_resume_clarity";
         }
     }
-    return true;
+    return null;
+}
+
+function validateReport(report, resumeText, jobDescription = "") {
+    return diagnoseReportFailure(report, resumeText, jobDescription) === null;
 }
 
 const UNSUPPORTED_STRICT_KEYS = new Set(["minLength", "maxLength", "minItems", "maxItems"]);
@@ -112,4 +126,4 @@ function toProviderSchema(schema) {
 
 const providerReportSchema = toProviderSchema(reportSchema);
 
-module.exports = { reportSchema, providerReportSchema, validateReport };
+module.exports = { reportSchema, providerReportSchema, validateReport, diagnoseReportFailure, normalizeText };
